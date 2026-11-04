@@ -45,7 +45,7 @@ constexpr uint32_t SAMPLING_TASK_INTERVAL_MS{2U * 1000U};
 constexpr uint32_t DATA_TRANSMISSION_TASK_INTERVAL_MS{15U * 1000U};
 constexpr uint8_t SAMPLING_TASK_SLOWDOWN_FACTOR_WHILE_DISCONNECTED{2U};
 constexpr uint32_t MAX_NTP_RTC_TIMEDIFF_S{10U};
-constexpr uint32_t HEARTBEAT_TASK_INTERVAL_MS{60U * 60U * 1000U};
+constexpr uint32_t HEARTBEAT_TASK_INTERVAL_MS{60U * 1000U};
 
 // Reset the board if the main loop is stuck for longer than this. It must be longer than the
 // longest legitimate blocking call: an MQTT connect attempt (TCP connect, waiting for the
@@ -319,11 +319,17 @@ Scheduler<unsigned long> mqtt_sender_task{DATA_TRANSMISSION_TASK_INTERVAL_MS, mi
 // Logs uptime and memory usage, to spot memory leaks or heap fragmentation in the MQTT logs
 void heartbeatTask()
 {
-    static uint32_t uptime_h{0U};
+    // Sum up the elapsed time instead of using millis() directly, which wraps around after 49 days
+    static uint64_t uptime_ms{0U};
+    static uint32_t last_ms{0U};
+    const uint32_t now_ms = millis();
+    uptime_ms += now_ms - last_ms;
+    last_ms = now_ms;
+    const uint32_t uptime_min = static_cast<uint32_t>(uptime_ms / 60000U);
+
     const MemoryStats memory = getMemoryStats();
-    Logger::get().logInfo("Uptime %luh, RAM free %lu, heap used %lu, heap free %lu", uptime_h, memory.unallocated_bytes,
-                          memory.heap_used_bytes, memory.heap_free_bytes);
-    ++uptime_h;
+    Logger::get().logInfo("Uptime %luh %02lumin, RAM free %lu, heap used %lu, heap gaps %lu", uptime_min / 60U,
+                          uptime_min % 60U, memory.unallocated_bytes, memory.heap_used_bytes, memory.heap_free_bytes);
 }
 Scheduler<unsigned long> heartbeat_task{HEARTBEAT_TASK_INTERVAL_MS, millis, heartbeatTask};
 
