@@ -66,7 +66,8 @@ bool connectToMqttBroker(MqttClient &mqttclient, const MqttConfig &mqtt_config);
 
 void print(const WeatherMeasurements &measurements);
 
-void print(RTCZero &rtc, const uint8_t timezone_offset_h);
+// Prints the date and time in Central European Time, considering summer time
+void printCentralEuropeanTime(const uint32_t utc_epoch_s);
 
 std::string createJsonStringFromMeasurement(const WeatherMeasurements &measurements);
 

@@ -92,7 +92,6 @@ constexpr const char *TOPIC_MEASUREMENTS = "watering/" LOCATION "/" SW_VERSION "
 constexpr const char *TOPIC_LOGGING = "watering/" LOCATION "/" SW_VERSION "/logging";
 
 // NTP config
-constexpr int8_t UTC_TO_CET_OFFSET_H{2};
 // The Nano 33 IoT has no 32 kHz crystal, so the RTC runs from the SAMD21's internal low-power
 // oscillator, which is ~0.8 % slow (~15 s per 30 min). Hence the RTC is synced frequently.
 constexpr uint32_t NTP_SYNC_EVERY_NTH_MQTT_TRANSMISSION{2U};
@@ -283,7 +282,7 @@ void samplingTask()
         tx_buffer.push(current_measurements);
         if (PRINT_MEASUREMENTS)
         {
-            print(rtc, UTC_TO_CET_OFFSET_H);
+            printCentralEuropeanTime(current_measurements.timestamp);
             print(current_measurements);
         }
     }

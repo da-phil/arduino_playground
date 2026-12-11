@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <malloc.h>
 
+#include "central_european_time.h"
 #include "logging.h"
 #include "utils.h"
 
@@ -213,12 +214,15 @@ void print(const WeatherMeasurements &measurements)
     Serial.println(measurements.supply_voltage);
 }
 
-void print(RTCZero &rtc, const uint8_t timezone_offset_h)
+void printCentralEuropeanTime(const uint32_t utc_epoch_s)
 {
-    char date_time[100U];
-    snprintf(date_time, sizeof(date_time), "Date & time in CET: 20%u-%02u-%02u %02u:%u:%u", //
-             rtc.getYear(), rtc.getMonth(), rtc.getDay(), rtc.getHours() + timezone_offset_h, rtc.getMinutes(),
-             rtc.getSeconds());
+    const cet::DateTime local = cet::fromUtc(utc_epoch_s);
+    char date_time[48U];
+    snprintf(date_time, sizeof(date_time), "Date & time: %04lu-%02lu-%02lu %02lu:%02lu:%02lu %s", //
+             static_cast<unsigned long>(local.year), static_cast<unsigned long>(local.month),
+             static_cast<unsigned long>(local.day), static_cast<unsigned long>(local.hour),
+             static_cast<unsigned long>(local.minute), static_cast<unsigned long>(local.second),
+             local.is_summer_time ? "CEST" : "CET");
     Serial.println(date_time);
 }
 
