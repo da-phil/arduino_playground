@@ -45,7 +45,7 @@ constexpr uint32_t SAMPLING_TASK_INTERVAL_MS{2U * 1000U};
 constexpr uint32_t DATA_TRANSMISSION_TASK_INTERVAL_MS{15U * 1000U};
 constexpr uint8_t SAMPLING_TASK_SLOWDOWN_FACTOR_WHILE_DISCONNECTED{2U};
 constexpr uint32_t MAX_NTP_RTC_TIMEDIFF_S{10U};
-constexpr uint32_t HEARTBEAT_TASK_INTERVAL_MS{60U * 1000U};
+constexpr uint32_t HEARTBEAT_TASK_INTERVAL_MS{60U * 60U * 1000U};
 
 // Reset the board if the main loop is stuck for longer than this. It must be longer than the
 // longest legitimate blocking call: an MQTT connect attempt (TCP connect, waiting for the
@@ -316,7 +316,7 @@ Scheduler<unsigned long> sampling_task{SAMPLING_TASK_INTERVAL_MS, millis, sampli
 Scheduler<unsigned long> mqtt_sender_task{DATA_TRANSMISSION_TASK_INTERVAL_MS, millis,
                                           []() { sendWeatherMeasurements(mqttclient, TOPIC_MEASUREMENTS, tx_buffer); }};
 
-// Logs uptime and memory usage, to spot memory leaks or heap fragmentation in the MQTT logs
+// Logs uptime and memory usage hourly, to spot memory leaks or heap fragmentation in the MQTT logs
 void heartbeatTask()
 {
     // Sum up the elapsed time instead of using millis() directly, which wraps around after 49 days
