@@ -93,8 +93,9 @@ constexpr const char *TOPIC_LOGGING = "watering/" LOCATION "/" SW_VERSION "/logg
 
 // NTP config
 constexpr int8_t UTC_TO_CET_OFFSET_H{2};
-constexpr long GMT_TO_UTC_OFFSET_S{UTC_TO_CET_OFFSET_H * 60 * 60};
-constexpr unsigned long NTP_UPDATE_INTERVAL_MS{30U * 60U * 1000U};
+// The Nano 33 IoT has no 32 kHz crystal, so the RTC runs from the SAMD21's internal low-power
+// oscillator, which is ~0.8 % slow (~15 s per 30 min). Hence the RTC is synced frequently.
+constexpr uint32_t NTP_SYNC_EVERY_NTH_MQTT_TRANSMISSION{2U};
 
 // DHT22 sensor config
 constexpr uint8_t DHTPIN = 5U; // Digital pin connected to the DHT sensor
@@ -112,7 +113,7 @@ MqttClient mqttclient(wificlient);
 WiFiUDP wifi_udp_client;
 
 // NTP and RTC client
-NTPClient ntp_client(wifi_udp_client, "pool.ntp.org", 0, NTP_UPDATE_INTERVAL_MS);
+NTPClient ntp_client(wifi_udp_client, "pool.ntp.org");
 RTCZero rtc;
 
 utils::Ringbuffer<WeatherMeasurements> tx_buffer{TX_BUFFER_SIZE};
@@ -234,26 +235,34 @@ WeatherMeasurements takeMeasurements(Adafruit_BME280 &bme_sensor, RTCZero &rtc)
     return measurements;
 }
 
-void updateRtcFromNtp(NTPClient &ntp_client, RTCZero &rtc, bool is_first_update = false)
+void updateRtcFromNtp(NTPClient &ntp_client, RTCZero &rtc)
 {
-    // try to update time from NTP server according to configured update cycle time
-    const bool ntp_update_is_due{ntp_client.update()};
-    const bool ntp_update_successfull{ntp_client.isTimeSet()};
+    static bool is_rtc_set{false};
 
-    if (ntp_update_is_due && ntp_update_successfull)
+    if (!ntp_client.forceUpdate())
     {
-        const auto epoch_update_from_ntp_s{ntp_client.getEpochTime()};
-        const auto epoch_time_rtc_s{rtc.getEpoch()};
-        const auto time_diff_s{static_cast<int32_t>(epoch_update_from_ntp_s) - static_cast<int32_t>(epoch_time_rtc_s)};
-        if ((static_cast<uint32_t>(abs(time_diff_s)) > MAX_NTP_RTC_TIMEDIFF_S) && !is_first_update)
-        {
-            Logger::get().logWarning("NTP time (%lu) significantly differs from RTC time (%ld)",
-                                     epoch_update_from_ntp_s, epoch_time_rtc_s);
-        }
+        Logger::get().logWarning("Failed to get time from NTP server");
+        return;
+    }
 
-        // if updated, also update RTC
-        rtc.setEpoch(epoch_update_from_ntp_s);
-        Logger::get().logInfo("RTC time was updated from NTP server");
+    const auto epoch_update_from_ntp_s{ntp_client.getEpochTime()};
+    const auto epoch_time_rtc_s{rtc.getEpoch()};
+    const auto time_diff_s{static_cast<int32_t>(epoch_update_from_ntp_s) - static_cast<int32_t>(epoch_time_rtc_s)};
+    rtc.setEpoch(epoch_update_from_ntp_s);
+
+    if (!is_rtc_set)
+    {
+        Logger::get().logInfo("RTC time was set from NTP server");
+        is_rtc_set = true;
+    }
+    else if (static_cast<uint32_t>(abs(time_diff_s)) > MAX_NTP_RTC_TIMEDIFF_S)
+    {
+        Logger::get().logWarning("NTP time (%lu) significantly differs from RTC time (%lu)", epoch_update_from_ntp_s,
+                                 epoch_time_rtc_s);
+    }
+    else
+    {
+        Logger::get().logDebug("RTC time was updated from NTP server, corrected by %ld s", time_diff_s);
     }
 }
 
@@ -291,10 +300,6 @@ void networkConnectionTask()
         Logger::get().logWarning(wifiStatusToString(WiFi.status()));
         connectToWiFi(WiFi, wifi_config);
     }
-    else
-    {
-        updateRtcFromNtp(ntp_client, rtc, false);
-    }
     watchdog::feed();
 
     bool connection_established{mqttclient.connected()};
@@ -313,8 +318,19 @@ void networkConnectionTask()
 
 Scheduler<unsigned long> network_connection_task{BUSY_LOOP_DELAY_MS, millis, networkConnectionTask};
 Scheduler<unsigned long> sampling_task{SAMPLING_TASK_INTERVAL_MS, millis, samplingTask};
-Scheduler<unsigned long> mqtt_sender_task{DATA_TRANSMISSION_TASK_INTERVAL_MS, millis,
-                                          []() { sendWeatherMeasurements(mqttclient, TOPIC_MEASUREMENTS, tx_buffer); }};
+
+// Sends the buffered measurements and syncs the RTC on every NTP_SYNC_EVERY_NTH_MQTT_TRANSMISSION-th call
+void mqttSenderTask()
+{
+    sendWeatherMeasurements(mqttclient, TOPIC_MEASUREMENTS, tx_buffer);
+
+    static uint32_t transmission_count{0U};
+    if ((++transmission_count % NTP_SYNC_EVERY_NTH_MQTT_TRANSMISSION == 0U) && isConnectedToWiFi(WiFi))
+    {
+        updateRtcFromNtp(ntp_client, rtc);
+    }
+}
+Scheduler<unsigned long> mqtt_sender_task{DATA_TRANSMISSION_TASK_INTERVAL_MS, millis, mqttSenderTask};
 
 // Logs uptime and memory usage hourly, to spot memory leaks or heap fragmentation in the MQTT logs
 void heartbeatTask()
@@ -380,7 +396,7 @@ void setup()
     ntp_client.begin();
     watchdog::feed();
     connectToMqttBroker(mqttclient, mqtt_config);
-    updateRtcFromNtp(ntp_client, rtc, true);
+    updateRtcFromNtp(ntp_client, rtc);
     heartbeatTask();
 }
 
